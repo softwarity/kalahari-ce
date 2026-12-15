@@ -25,7 +25,8 @@ name: CI
 #                 below).
 #   the caches    restorable by any workflow of this repository. Nothing that
 #                 holds compiled private code is cached: rust-cache keeps the
-#                 Cargo registry only (cache-targets: false), and the image is
+#                 Cargo registry only (cache-targets: false; the fuzzing job,
+#                 cargo-fuzz too: a public tool), and the image is
 #                 built with no Docker layer cache (type=gha would store the
 #                 layer that COPYs the sources). npm and Maven keep theirs:
 #                 public packages, nothing of the tree. So does the image of
@@ -405,6 +406,41 @@ jobs:
           head -3 conformance/results/autobahn.md
           grep -q ' 0 unimplemented, 0 failed\*\*' conformance/results/autobahn.md
 
+  # Coverage-guided fuzzing (fuzz/, cargo-fuzz on nightly) of every decoder
+  # of what a peer sends: each target for two minutes, as many at once as
+  # the runner has CPUs. Fails on a crash, a hang or an input that allocates
+  # beyond its budget, and prints the end of that target's report. The
+  # corpus and the inputs found stay on the runner: nothing is uploaded.
+  fuzz:
+    name: Fuzzing (AMQP, SASL, MQTT, WebSocket, selectors and filters, addresses)
+    needs: source
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: private-sources
+    steps:
+      - id: token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.CI_APP_ID }}
+          private-key: ${{ secrets.CI_APP_PRIVATE_KEY }}
+          owner: softwarity
+          repositories: kalahari
+          permission-contents: read
+      - uses: actions/checkout@v7
+        with:
+          repository: softwarity/kalahari
+          ref: ${{ needs.source.outputs.sha }}
+          token: ${{ steps.token.outputs.token }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@nightly
+      # The registry and cargo-fuzz: fuzz/target holds the compiled tree.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: fuzz
+          cache-targets: false
+      - run: cargo install cargo-fuzz --locked
+      - run: fuzz/run.sh 120
+
   qpid-protocol:
     name: Qpid Broker-J protocol tests
     needs: source
@@ -685,7 +721,7 @@ jobs:
   # main again.
   release:
     name: Release (approve to publish)
-    needs: [source, rust, nestjs-amqp, paho, mqtt-brokers, autobahn, qpid-protocol, joram, qpid-interop, image]
+    needs: [source, rust, nestjs-amqp, paho, mqtt-brokers, autobahn, fuzz, qpid-protocol, joram, qpid-interop, image]
     # Every job above passed (a condition with no status function implies
     # success()), and the commit may be released.
     # No gate while publishing is off: there is no image to promote.
