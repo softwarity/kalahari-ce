@@ -28,7 +28,9 @@ name: CI
 #                 Cargo registry only (cache-targets: false), and the image is
 #                 built with no Docker layer cache (type=gha would store the
 #                 layer that COPYs the sources). npm and Maven keep theirs:
-#                 public packages, nothing of the tree.
+#                 public packages, nothing of the tree. So does the image of
+#                 the qpid-interop-test clients (type=gha): third-party code
+#                 and the suite's patches, the broker kept outside it.
 #   the secret    the one that opens the private repository. It is the private
 #                 key of a GitHub App (kalahari-ci, Contents read-only,
 #                 installed on kalahari alone), kept on the `private-sources`
@@ -479,6 +481,72 @@ jobs:
       - name: Kerberos (SASL GSSAPI against a test KDC, Qpid JMS client)
         run: conformance/gssapi/run.sh
 
+  # qpid-interop-test against Kalahari alone: Artemis's results are recorded
+  # (conformance/results/qpid-interop-artemis.md) and are the oracle. The job
+  # fails when a test Artemis passes does not pass here.
+  #
+  # The clients (Proton C++ and Python, Qpid JMS, Rhea, AMQP.Net Lite) run in
+  # an image of third-party code and the suite's patches, cached by layer
+  # (type=gha): no layer holds anything of the tree - its build context is
+  # conformance/qpid-interop/, which COPYs the patches only, and the broker is
+  # built and started on the runner, outside it. The broker builds while the
+  # image is restored; the tests run in four shards at once.
+  qpid-interop:
+    name: qpid-interop-test (five client libraries)
+    needs: source
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: private-sources
+    steps:
+      - id: token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.CI_APP_ID }}
+          private-key: ${{ secrets.CI_APP_PRIVATE_KEY }}
+          owner: softwarity
+          repositories: kalahari
+          permission-contents: read
+      - uses: actions/checkout@v7
+        with:
+          repository: softwarity/kalahari
+          ref: ${{ needs.source.outputs.sha }}
+          token: ${{ steps.token.outputs.token }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-targets: false
+      # In the background: the steps below wait for it.
+      - name: Build Kalahari
+        run: |
+          ( cargo build --release -p kalahari-server > "$RUNNER_TEMP/cargo.log" 2>&1
+            echo $? > "$RUNNER_TEMP/cargo.rc" ) &
+      - uses: docker/setup-buildx-action@v4
+      - name: The clients' image
+        uses: docker/build-push-action@v7
+        with:
+          context: conformance/qpid-interop
+          load: true
+          provenance: false
+          tags: kalahari-qpid-interop:0.3.0
+          cache-from: type=gha,scope=qpid-interop
+          cache-to: type=gha,scope=qpid-interop,mode=max
+      - name: Wait for Kalahari's build
+        run: |
+          while [ ! -f "$RUNNER_TEMP/cargo.rc" ]; do sleep 5; done
+          tail -3 "$RUNNER_TEMP/cargo.log"
+          exit "$(cat "$RUNNER_TEMP/cargo.rc")"
+      - run: conformance/qpid-interop/run.sh kalahari
+        env:
+          QIT_IMAGE: kalahari-qpid-interop:0.3.0
+          QIT_JOBS: 4
+      - name: Every test Artemis passes, Kalahari passes
+        run: |
+          python3 conformance/qpid-interop/summarize.py --check conformance/work/qpid-interop-kalahari \
+            conformance/results/qpid-interop-artemis.md > "$RUNNER_TEMP/check.md" && rc=0 || rc=$?
+          { echo "### qpid-interop-test 0.3.0"; cat "$RUNNER_TEMP/check.md"; } | tee -a "$GITHUB_STEP_SUMMARY"
+          exit $rc
+
   # The image, on every run: ghcr.io/softwarity/kalahari:sha-<commit>, both
   # architectures, the version the crate says (0.1.0 or whatever Cargo.toml
   # holds). It is what the release job promotes, by its digest, once
@@ -617,7 +685,7 @@ jobs:
   # main again.
   release:
     name: Release (approve to publish)
-    needs: [source, rust, nestjs-amqp, paho, mqtt-brokers, autobahn, qpid-protocol, joram, image]
+    needs: [source, rust, nestjs-amqp, paho, mqtt-brokers, autobahn, qpid-protocol, joram, qpid-interop, image]
     # Every job above passed (a condition with no status function implies
     # success()), and the commit may be released.
     # No gate while publishing is off: there is no image to promote.
