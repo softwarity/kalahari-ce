@@ -548,6 +548,44 @@ jobs:
           SHA: ${{ needs.source.outputs.sha }}
           DIGEST: ${{ steps.build.outputs.digest }}
         run: echo "pushed ghcr.io/softwarity/kalahari:sha-${SHA} @ ${DIGEST}" | tee -a "$GITHUB_STEP_SUMMARY"
+      # Ten candidates are enough: only the newest run can be released (a newer
+      # push cancels a run waiting for its approval). Older sha-* images go,
+      # with the platform manifests and attestations no kept image refers to.
+      # A released image (X.Y.Z, X.Y, latest) and what it refers to are never
+      # touched, nor anything younger than an hour. Deleting needs the token's
+      # delete:packages scope: without it this step warns, and the run goes on.
+      - name: Keep the last ten candidates
+        if: vars.PUBLISH_IMAGES == 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GH_WRITE_PACKAGE }}
+        run: |
+          set -euo pipefail
+          api=orgs/softwarity/packages/container/kalahari/versions
+          gh api --paginate "$api?per_page=100" | jq -s 'add' > "$RUNNER_TEMP/versions.json"
+          jq -r '[.[] | select((.metadata.container.tags | length) > 0)]
+            | (map(select(any(.metadata.container.tags[]; startswith("sha-") | not)))
+               + (map(select(all(.metadata.container.tags[]; startswith("sha-"))))
+                  | sort_by(.created_at) | reverse | .[:10]))
+            | .[].name' "$RUNNER_TEMP/versions.json" > "$RUNNER_TEMP/kept"
+          cp "$RUNNER_TEMP/kept" "$RUNNER_TEMP/referenced"
+          while read -r digest; do
+            docker buildx imagetools inspect --raw "ghcr.io/softwarity/kalahari@$digest" \
+              | jq -r '.manifests[]?.digest' >> "$RUNNER_TEMP/referenced"
+          done < "$RUNNER_TEMP/kept"
+          cutoff=$(date -u -d '1 hour ago' +%Y-%m-%dT%H:%M:%SZ)
+          jq -r --rawfile keep "$RUNNER_TEMP/referenced" --arg cutoff "$cutoff" \
+            '($keep | split("\n")) as $k | .[] | select(.created_at < $cutoff)
+             | select(.name as $n | $k | index([$n]) | not) | .id' \
+            "$RUNNER_TEMP/versions.json" > "$RUNNER_TEMP/doomed"
+          total=$(wc -l < "$RUNNER_TEMP/doomed"); n=0
+          while read -r id; do
+            if gh api -X DELETE "$api/$id" >/dev/null; then n=$((n + 1)); fi
+          done < "$RUNNER_TEMP/doomed"
+          echo "kept $(wc -l < "$RUNNER_TEMP/kept") images, deleted $n of $total old versions"
+          if [ "$n" -ne "$total" ]; then
+            echo "::warning::$((total - n)) old image versions could not be deleted: does GH_WRITE_PACKAGE have the delete:packages scope?"
+          fi
 
   # THE RELEASE. This job waits on the `release` environment - a reviewer is
   # required there, and only main may use it - and does nothing until somebody
