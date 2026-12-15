@@ -1,0 +1,774 @@
+name: CI
+
+# Kalahari's pipeline, run on the PUBLIC repository softwarity/kalahari-ce
+# against the PRIVATE sources of softwarity/kalahari.
+#
+# GitHub bills every minute a private repository runs and none a public one
+# runs. So this file lives in both repositories and runs in ONE: kalahari-ce,
+# which holds the private repository's .github/ and nothing else (mirror-ce.yml
+# publishes it there on every push to main). Each job clones the private
+# repository at the commit it was told about, and runs on it what used to run
+# at milestones only: the Rust checks and tests, the conformance suites and
+# the image. Minutes being free here, everything runs on every commit.
+#
+# WHAT A PUBLIC RUNNER MAKES PUBLIC, and what this file does about each:
+#
+#   the logs      readable by anyone. A failing build prints the line that
+#                 failed, a failing test its assertion. Extracts, not the
+#                 product: accepted. Nothing is asked to be verbose; the Rust
+#                 tests run --quiet, so the log is not a list of every test of
+#                 the tree. The step summaries are as public as the logs: they
+#                 carry the commit's id, never its message.
+#   artifacts     downloadable by anyone. None is uploaded: no report, no
+#                 binary, no build record - docker/build-push-action uploads
+#                 one per build unless told not to (DOCKER_BUILD_RECORD_UPLOAD
+#                 below).
+#   the caches    restorable by any workflow of this repository. Nothing that
+#                 holds compiled private code is cached: rust-cache keeps the
+#                 Cargo registry only (cache-targets: false), and the image is
+#                 built with no Docker layer cache (type=gha would store the
+#                 layer that COPYs the sources). npm and Maven keep theirs:
+#                 public packages, nothing of the tree.
+#   the secret    the one that opens the private repository. It is the private
+#                 key of a GitHub App (kalahari-ci, Contents read-only,
+#                 installed on kalahari alone), kept on the `private-sources`
+#                 ENVIRONMENT, which only main may use: visible to a job that
+#                 names the environment, invisible to every other workflow and
+#                 to every other branch of this repository. The token minted
+#                 from it reads one repository, lives an hour at most, is
+#                 revoked when the job ends, and the checkout does not keep it
+#                 in .git/config for the steps that follow.
+#   the image     ghcr.io/softwarity/kalahari, pushed with this run's own
+#                 GITHUB_TOKEN. The PACKAGE MUST STAY PRIVATE, whatever the
+#                 visibility of the repository that pushes to it. One-time
+#                 manual step, after the first run pushes it: in the
+#                 organisation's packages, open softwarity/kalahari, check that
+#                 it is private, and that kalahari-ce has the Write role under
+#                 "Manage Actions access" (the release job pushes to it too).
+#                 Nothing in this file changes a package's visibility.
+#
+# WHO CAN START IT. A push to the private main: mirror-ce.yml publishes the
+# workflows, then sends a repository_dispatch here naming the commit - with
+# the organisation's PAT, which only the private repository holds. A hand:
+# workflow_dispatch, with or without a commit, by someone with write access
+# to this repository. Never a pull request: none is listed, and
+# pull_request_target, which would hand a fork's code the secrets, is not
+# either. A fork of this repository inherits this file and none of the
+# secrets, so the first job asks the repository's name and the whole pipeline
+# stands down anywhere else.
+#
+# A RELEASE IS AN APPROVAL. Every run of a releasable commit ends on a job
+# that waits on the `release` environment, where a reviewer is required.
+# Approving it releases the build that just went green: the image this very
+# run pushed is promoted from its digest under its version - nothing is
+# compiled again, what ships is what was tested - then release-flow cuts the
+# version on the private repository (notes, commit, tag vX.Y.Z, GitHub
+# Release). The bump rides in the approval's comment: empty is a patch,
+# `minor` or `major` say so. Not approving costs nothing: the next push
+# cancels the waiting run, so only the latest green build can be released.
+#
+# Two commits are never offered for release, and their run ends on a SKIPPED
+# gate rather than a waiting one: a commit whose message says
+# `[skip release]`, and the release's own commit (its subject is the bare
+# version, as release-flow writes it - mirror-ce.yml does not even dispatch
+# that one).
+on:
+  repository_dispatch:
+    types: [kalahari]
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: Commit of softwarity/kalahari to run on (its full or short id). Empty takes main.
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+# One pipeline, cancelled by the next push - a run waiting for its release
+# approval included, which is what keeps an old build from being released
+# over a newer one.
+concurrency:
+  group: ci
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # docker/build-push-action uploads a record of every build (its logs, its
+  # Dockerfile, its provenance) as an artifact of the run, and writes a summary
+  # of it: on this repository both would be public.
+  DOCKER_BUILD_RECORD_UPLOAD: "false"
+  DOCKER_BUILD_SUMMARY: "false"
+
+jobs:
+  # Which commit, and whether it may be released. ONE job resolves it so that
+  # every other job runs on the same commit: main moves while a pipeline runs,
+  # and jobs that each took "main" would test different trees.
+  source:
+    name: Which commit
+    if: github.repository == 'softwarity/kalahari-ce'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: private-sources
+    outputs:
+      sha: ${{ steps.resolve.outputs.sha }}
+      # Whether the release gate is offered at the end, or skipped.
+      releasable: ${{ steps.resolve.outputs.releasable }}
+    steps:
+      # client-id takes the App's id as well as its client id.
+      - id: token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.CI_APP_ID }}
+          private-key: ${{ secrets.CI_APP_PRIVATE_KEY }}
+          owner: softwarity
+          repositories: kalahari
+          permission-contents: read
+      - id: resolve
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          ASKED: ${{ github.event.client_payload.sha || inputs.sha }}
+        run: |
+          set -e
+          if [ -n "$ASKED" ] && [[ ! "$ASKED" =~ ^[0-9a-f]{7,40}$ ]]; then
+            echo "::error::the commit asked for is not a commit id"
+            exit 1
+          fi
+          # The API rather than a clone: this job has nothing to build, it
+          # needs the commit's full id and its message.
+          commit=$(gh api "repos/softwarity/kalahari/commits/${ASKED:-main}")
+          sha=$(jq -r .sha <<<"$commit")
+          message=$(jq -r .commit.message <<<"$commit")
+          subject=${message%%$'\n'*}
+          releasable=true
+          if [[ "$subject" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            releasable=false; why="this is the release's own commit"
+          elif [[ "$message" == *"[skip release]"* ]]; then
+            releasable=false; why="the commit asks not to be released"
+          fi
+          {
+            echo "sha=$sha"
+            echo "releasable=$releasable"
+          } >> "$GITHUB_OUTPUT"
+          # The id, not the message: the private history stays private.
+          {
+            echo "Sources: softwarity/kalahari@${sha::7}"
+            if [ "$releasable" = false ]; then echo "No release gate: $why."; fi
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # Every job below opens with the same two steps: a read-only token, then the
+  # private tree at the resolved commit, without the token in .git/config. The
+  # token is minted in each job because a job's output cannot carry a secret.
+  rust:
+    needs: source
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: private-sources
+    steps:
+      - id: token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.CI_APP_ID }}
+          private-key: ${{ secrets.CI_APP_PRIVATE_KEY }}
+          owner: softwarity
+          repositories: kalahari
+          permission-contents: read
+      - uses: actions/checkout@v7
+        with:
+          repository: softwarity/kalahari
+          ref: ${{ needs.source.outputs.sha }}
+          token: ${{ steps.token.outputs.token }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+          targets: wasm32-wasip2
+      # The registry only: target/ holds the compiled tree.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-targets: false
+      - run: cargo fmt --all --check
+      - run: cargo clippy --all-targets -- -D warnings
+      # The example interceptors from their sources: the tests then load
+      # what the sources and the interface make today.
+      - name: Example interceptors (WebAssembly components)
+        run: examples/interceptors/build.sh
+      # --quiet: a failure is printed in full, a pass is a dot.
+      - run: cargo test --all --quiet
+
+  nestjs-amqp:
+    name: Scenarios (nestjs-amqp, security, crash, MQTT, cluster, bridges)
+    needs: source
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    environment: private-sources
+    steps:
+      - id: token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.CI_APP_ID }}
+          private-key: ${{ secrets.CI_APP_PRIVATE_KEY }}
+          owner: softwarity
+          repositories: kalahari
+          permission-contents: read
+      # Side by side, as the scripts expect them: kalahari/ and
+      # nestjs/nestjs-amqp/ (public, read with this run's own token).
+      - uses: actions/checkout@v7
+        with:
+          repository: softwarity/kalahari
+          ref: ${{ needs.source.outputs.sha }}
+          token: ${{ steps.token.outputs.token }}
+          persist-credentials: false
+          path: kalahari
+      - uses: actions/checkout@v7
+        with:
+          repository: softwarity/nestjs-amqp
+          path: nestjs/nestjs-amqp
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: kalahari
+          cache-targets: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: nestjs/nestjs-amqp/package-lock.json
+      - run: npm ci
+        working-directory: nestjs/nestjs-amqp
+      - run: conformance/nestjs-amqp/run.sh
+        working-directory: kalahari
+        env:
+          NESTJS_AMQP: ${{ github.workspace }}/nestjs/nestjs-amqp
+      - name: Partner isolation scenario
+        run: conformance/security/run.sh
+        working-directory: kalahari
+        env:
+          NESTJS_AMQP: ${{ github.workspace }}/nestjs/nestjs-amqp
+      - name: Tenants scenario
+        run: conformance/tenants/run.sh
+        working-directory: kalahari
+        env:
+          NESTJS_AMQP: ${{ github.workspace }}/nestjs/nestjs-amqp
+      - name: Queue semantics scenario
+        run: conformance/queues/run.sh
+        working-directory: kalahari
+        env:
+          NESTJS_AMQP: ${{ github.workspace }}/nestjs/nestjs-amqp
+      - name: AMQP filter expressions (properties, application properties, SQL)
+        run: conformance/filters/run.sh
+        working-directory: kalahari
+      - name: Mirroring between two brokers
+        run: conformance/mirror/run.sh
+        working-directory: kalahari
+        env:
+          NESTJS_AMQP: ${{ github.workspace }}/nestjs/nestjs-amqp
+      - name: Mirroring a cluster (to one node, a partition's leader killed) and into a cluster
+        run: |
+          MODE=cluster-kalahari conformance/mirror/run.sh
+          MODE=kalahari-cluster conformance/mirror/run.sh
+        working-directory: kalahari
+        env:
+          NESTJS_AMQP: ${{ github.workspace }}/nestjs/nestjs-amqp
+      - name: Federation between two brokers
+        run: conformance/federation/run.sh
+        working-directory: kalahari
+        env:
+          NESTJS_AMQP: ${{ github.workspace }}/nestjs/nestjs-amqp
+      - name: Token sign-in through $cbs and the management node, with Azure's Service Bus and Event Hubs clients
+        run: |
+          python3 -m venv /tmp/azsb && /tmp/azsb/bin/pip install -q azure-servicebus azure-eventhub
+          PYTHON=/tmp/azsb/bin/python conformance/cbs/run.sh
+        working-directory: kalahari
+        env:
+          NESTJS_AMQP: ${{ github.workspace }}/nestjs/nestjs-amqp
+      - name: SASL and TLS (TLS inside the connection, CRAM-MD5, DIGEST-MD5)
+        run: conformance/sasl-tls/run.sh
+        working-directory: kalahari
+      - name: Crash test (kill -9 under a durable producer, nothing accepted is lost)
+        run: conformance/crash/run.sh 10
+        working-directory: kalahari
+        env:
+          NESTJS_AMQP: ${{ github.workspace }}/nestjs/nestjs-amqp
+      - name: MQTT scenarios (3.1.1, 5, WebSocket, cross-protocol, restart)
+        run: conformance/mqtt/run.sh
+        working-directory: kalahari
+      - name: Interceptors (WebAssembly components) over AMQP and MQTT
+        run: conformance/interceptors/run.sh
+        working-directory: kalahari
+      - name: Cluster failover (leader killed under durable load, nothing accepted is lost)
+        run: conformance/cluster/run.sh
+        working-directory: kalahari
+      - name: Bridges (RabbitMQ 4 with AMQP 0-9-1 clients, Mosquitto)
+        run: conformance/bridge/run.sh
+        working-directory: kalahari
+
+  paho:
+    name: Eclipse Paho MQTT interoperability tests
+    needs: source
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    environment: private-sources
+    steps:
+      - id: token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.CI_APP_ID }}
+          private-key: ${{ secrets.CI_APP_PRIVATE_KEY }}
+          owner: softwarity
+          repositories: kalahari
+          permission-contents: read
+      - uses: actions/checkout@v7
+        with:
+          repository: softwarity/kalahari
+          ref: ${{ needs.source.outputs.sha }}
+          token: ${{ steps.token.outputs.token }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-targets: false
+      - run: BROKERS=kalahari conformance/paho/run.sh
+      - name: Every test passes
+        run: |
+          grep -q '^| kalahari | 10 / 10 | 27 / 27 |' conformance/results/paho/README.md
+
+  mqtt-brokers:
+    name: Kalahari's MQTT scenarios on Mosquitto, EMQX, Artemis and RabbitMQ
+    needs: source
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    environment: private-sources
+    steps:
+      - id: token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.CI_APP_ID }}
+          private-key: ${{ secrets.CI_APP_PRIVATE_KEY }}
+          owner: softwarity
+          repositories: kalahari
+          permission-contents: read
+      - uses: actions/checkout@v7
+        with:
+          repository: softwarity/kalahari
+          ref: ${{ needs.source.outputs.sha }}
+          token: ${{ steps.token.outputs.token }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-targets: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: conformance/mqtt/package-lock.json
+      - run: conformance/mqtt/compare.sh
+      - name: Kalahari passes every scenario; the other brokers are compared
+        run: |
+          cat conformance/results/mqtt/README.md >> "$GITHUB_STEP_SUMMARY"
+          grep -q '^| \*\*Kalahari\*\* | [0-9a-f]* | \*\*33 / 33\*\* | 0 | 0 | ✅ |' conformance/results/mqtt/README.md
+
+  autobahn:
+    name: Autobahn WebSocket test suite (kalahari-ws)
+    needs: source
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: private-sources
+    steps:
+      - id: token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.CI_APP_ID }}
+          private-key: ${{ secrets.CI_APP_PRIVATE_KEY }}
+          owner: softwarity
+          repositories: kalahari
+          permission-contents: read
+      - uses: actions/checkout@v7
+        with:
+          repository: softwarity/kalahari
+          ref: ${{ needs.source.outputs.sha }}
+          token: ${{ steps.token.outputs.token }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-targets: false
+      - run: conformance/autobahn/run.sh
+      - name: No case failed
+        run: |
+          head -3 conformance/results/autobahn.md
+          grep -q ' 0 unimplemented, 0 failed\*\*' conformance/results/autobahn.md
+
+  qpid-protocol:
+    name: Qpid Broker-J protocol tests
+    needs: source
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    environment: private-sources
+    steps:
+      - id: token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.CI_APP_ID }}
+          private-key: ${{ secrets.CI_APP_PRIVATE_KEY }}
+          owner: softwarity
+          repositories: kalahari
+          permission-contents: read
+      - uses: actions/checkout@v7
+        with:
+          repository: softwarity/kalahari
+          ref: ${{ needs.source.outputs.sha }}
+          token: ${{ steps.token.outputs.token }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-targets: false
+      # Maven's cache holds the downloaded public artifacts; the suites run
+      # `mvn test` and install nothing into it.
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 25
+          cache: maven
+      - run: conformance/qpid-protocol/run.sh kalahari
+      - name: No regression against the recorded results
+        run: |
+          python3 conformance/qpid-protocol/summarize.py conformance/qpid-protocol/target/surefire-reports-kalahari kalahari 10.1.1 | grep -E '^\*\*|FAILED'
+          passed=$(python3 conformance/qpid-protocol/summarize.py conformance/qpid-protocol/target/surefire-reports-kalahari kalahari 10.1.1 | grep -o '^\*\*[0-9]*' | tr -d '*')
+          echo "passed: $passed"
+          test "$passed" -ge 165
+
+  joram:
+    name: JORAM JMS 1.1 tests and Kerberos (Qpid JMS)
+    needs: source
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    environment: private-sources
+    steps:
+      - id: token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.CI_APP_ID }}
+          private-key: ${{ secrets.CI_APP_PRIVATE_KEY }}
+          owner: softwarity
+          repositories: kalahari
+          permission-contents: read
+      - uses: actions/checkout@v7
+        with:
+          repository: softwarity/kalahari
+          ref: ${{ needs.source.outputs.sha }}
+          token: ${{ steps.token.outputs.token }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-targets: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 25
+          cache: maven
+      - run: conformance/joram/run.sh kalahari
+      - name: Every test passes
+        run: grep -q '^\*\*196 passed' conformance/results/joram-kalahari.md
+      - name: Kerberos (SASL GSSAPI against a test KDC, Qpid JMS client)
+        run: conformance/gssapi/run.sh
+
+  # The image, on every run: ghcr.io/softwarity/kalahari:sha-<commit>, both
+  # architectures, the version the crate says (0.1.0 or whatever Cargo.toml
+  # holds). It is what the release job promotes, by its digest, once
+  # everything above is green and somebody approved: a release never compiles
+  # anything again.
+  #
+  # No layer cache: on this repository it would be restorable by any workflow,
+  # and the build stage COPYs the sources into a layer.
+  #
+  # The labels name the PRIVATE repository, by hand: derived from this run
+  # they would name kalahari-ce.
+  #
+  # It starts with the tests rather than after them: the release job waits for
+  # both, and building the image is the longest job, so the gate opens about
+  # ten minutes sooner.
+  image:
+    needs: source
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment: private-sources
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      # What was pushed, exactly: the release promotes this and nothing else.
+      digest: ${{ steps.build.outputs.digest }}
+    steps:
+      - id: token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.CI_APP_ID }}
+          private-key: ${{ secrets.CI_APP_PRIVATE_KEY }}
+          owner: softwarity
+          repositories: kalahari
+          permission-contents: read
+      - uses: actions/checkout@v7
+        with:
+          repository: softwarity/kalahari
+          ref: ${{ needs.source.outputs.sha }}
+          token: ${{ steps.token.outputs.token }}
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v4
+      - name: Sign in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # Both architectures: the Rust binary is cross-compiled on the runner
+      # (Dockerfile), no emulation.
+      #
+      # Provenance as a private repository gets it by default (mode=min): on a
+      # public one the action records the whole build definition (mode=max).
+      - name: Build and push the image
+        id: build
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          provenance: mode=min
+          tags: ghcr.io/softwarity/kalahari:sha-${{ needs.source.outputs.sha }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/softwarity/kalahari
+            org.opencontainers.image.revision=${{ needs.source.outputs.sha }}
+      - name: What was pushed
+        env:
+          SHA: ${{ needs.source.outputs.sha }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: echo "pushed ghcr.io/softwarity/kalahari:sha-${SHA} @ ${DIGEST}" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # THE RELEASE. This job waits on the `release` environment - a reviewer is
+  # required there, and only main may use it - and does nothing until somebody
+  # approves it. Approving releases THIS build: the image this run pushed, the
+  # commit this run tested.
+  #
+  # The bump rides in the approval's comment: empty is a patch, `minor` or
+  # `major` say so, anything else stops the job before it touches a thing.
+  #
+  # main must still BE the tested commit. A push that started no pipeline
+  # (`[skip ci]`) moves main without cancelling this run; releasing then would
+  # tag a tree nobody tested. The job says so in a warning and releases
+  # nothing: run the pipeline on main again (workflow_dispatch), then approve
+  # that run.
+  #
+  # PROMOTED, NOT REBUILT. A stamp is laid on the tested image: FROM its
+  # digest, ENV KALAHARI_VERSION, the OCI version label. No RUN, so no
+  # emulation and no compiler, and no layer added: the same layers, the same
+  # binary, which reads KALAHARI_VERSION at start and reports it. Only the
+  # manifests are new. Tagged X.Y.Z, X.Y and latest.
+  #
+  # LAST, release-flow, with the token of a second App (Contents write) whose
+  # key lives on this environment alone, behind the reviewer, minted for the
+  # kalahari repository only: "## NEXT RELEASE" of RELEASE_NOTES.md becomes
+  # the version's section, then the commit (subject: the bare version), the
+  # tag vX.Y.Z and the GitHub Release, on the private repository. That commit
+  # starts mirror-ce.yml there, which does not dispatch it. A push landing
+  # while this job runs cancels it like any waiting run: run the pipeline on
+  # main again.
+  release:
+    name: Release (approve to publish)
+    needs: [source, rust, nestjs-amqp, paho, mqtt-brokers, autobahn, qpid-protocol, joram, image]
+    # Every job above passed (a condition with no status function implies
+    # success()), and the commit may be released.
+    if: needs.source.outputs.releasable == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: release
+    permissions:
+      contents: read
+      # The approvals of this very run, where the bump is written.
+      actions: read
+      # The promoted tags, on the package the image job pushed to.
+      packages: write
+    steps:
+      - name: Read the approval
+        id: bump
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          approval=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/approvals" \
+            --jq '[.[] | select(.state == "approved") | select(any(.environments[]; .name == "release"))] | last')
+          # No approval means the environment did not ask for one - GitHub
+          # creates an environment the moment a job names it, unprotected.
+          # A release job that nobody approved would release every push.
+          if [ -z "$approval" ] || [ "$approval" = "null" ]; then
+            echo "::error::nobody approved this release: the 'release' environment must require a reviewer (Settings > Environments > release)"
+            exit 1
+          fi
+          comment=$(jq -r '.comment // ""' <<<"$approval")
+          bump=$(printf '%s' "$comment" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')
+          case "$bump" in
+            "") bump="patch" ;;
+            patch|minor|major) ;;
+            *) echo "::error::the approval comment must be empty (patch), minor or major"; exit 1 ;;
+          esac
+          echo "bump=$bump" >> "$GITHUB_OUTPUT"
+          echo "approved as a $bump release"
+
+      # The App that WRITES the private repository (app-release-4-github),
+      # narrowed to it and to its contents. client-id takes the App's id too.
+      - id: token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: softwarity
+          repositories: kalahari
+          permission-contents: write
+      # main, with its tags, and WITH the credential kept: release-flow
+      # commits, tags and pushes through this checkout's origin.
+      - uses: actions/checkout@v7
+        with:
+          repository: softwarity/kalahari
+          ref: main
+          fetch-depth: 0
+          token: ${{ steps.token.outputs.token }}
+
+      - name: main is still the tested commit
+        id: main
+        env:
+          SHA: ${{ needs.source.outputs.sha }}
+        run: |
+          head=$(git rev-parse HEAD)
+          if [ "$head" = "$SHA" ]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "current=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::nothing released: main is at ${head::7} but this run tested ${SHA::7}. Run the pipeline on main again (Actions > CI > Run workflow), then approve that run."
+            echo "Nothing released: main moved from ${SHA::7} to ${head::7} after this run started." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      # The same arithmetic release-flow does, from the same tags; the last
+      # step checks that the two agreed.
+      - name: Next version
+        id: next
+        if: steps.main.outputs.current == 'true'
+        env:
+          BUMP: ${{ steps.bump.outputs.bump }}
+          DIGEST: ${{ needs.image.outputs.digest }}
+        run: |
+          set -e
+          [ -n "$DIGEST" ] || { echo "::error::the image job reported no digest"; exit 1; }
+          last=$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' | sed 's/^v//' | sort -t. -k1,1n -k2,2n -k3,3n | tail -1)
+          last=${last:-0.0.0}
+          maj=${last%%.*}; rest=${last#*.}; min=${rest%%.*}; pat=${rest#*.}
+          case "$BUMP" in
+            major) maj=$((maj + 1)); min=0; pat=0 ;;
+            minor) min=$((min + 1)); pat=0 ;;
+            patch) pat=$((pat + 1)) ;;
+          esac
+          {
+            echo "version=$maj.$min.$pat"
+            echo "minor=$maj.$min"
+          } >> "$GITHUB_OUTPUT"
+          echo "$last -> $maj.$min.$pat ($BUMP)"
+
+      - uses: docker/setup-buildx-action@v4
+        if: steps.main.outputs.current == 'true'
+      - name: Sign in to GHCR
+        if: steps.main.outputs.current == 'true'
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # The stamp: metadata on top of the tested image, nothing executed. The
+      # digest names an index, and the stamp is made for each platform in it
+      # from that platform's own image.
+      - name: The stamp's Dockerfile
+        if: steps.main.outputs.current == 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/promote"
+          cat > "$RUNNER_TEMP/promote/Dockerfile" <<'EOF'
+          ARG BASE
+          FROM ${BASE}
+          ARG VERSION
+          ENV KALAHARI_VERSION=${VERSION}
+          LABEL org.opencontainers.image.version=${VERSION}
+          EOF
+      - name: Promote the tested image as ${{ steps.next.outputs.version }}
+        if: steps.main.outputs.current == 'true'
+        uses: docker/build-push-action@v7
+        with:
+          context: ${{ runner.temp }}/promote
+          platforms: linux/amd64,linux/arm64
+          push: true
+          provenance: mode=min
+          build-args: |
+            BASE=ghcr.io/softwarity/kalahari@${{ needs.image.outputs.digest }}
+            VERSION=${{ steps.next.outputs.version }}
+          tags: |
+            ghcr.io/softwarity/kalahari:${{ steps.next.outputs.version }}
+            ghcr.io/softwarity/kalahari:${{ steps.next.outputs.minor }}
+            ghcr.io/softwarity/kalahari:latest
+      # Asserted, not assumed: the binary of the promoted image says the
+      # version its tag says (amd64, run natively), and both platforms carry
+      # the variable. Before release-flow, so that a wrong stamp cuts nothing.
+      - name: The promoted image reports ${{ steps.next.outputs.version }}
+        if: steps.main.outputs.current == 'true'
+        env:
+          VERSION: ${{ steps.next.outputs.version }}
+        run: |
+          set -e
+          ref="ghcr.io/softwarity/kalahari:$VERSION"
+          got=$(docker run --rm --platform linux/amd64 "$ref" --version)
+          [ "$got" = "kalahari $VERSION" ] || { echo "::error::$ref reports '$got'"; exit 1; }
+          config=$(docker buildx imagetools inspect "$ref" --format '{{json .Image}}')
+          for p in linux/amd64 linux/arm64; do
+            jq -e --arg p "$p" --arg e "KALAHARI_VERSION=$VERSION" '.[$p].config.Env | index($e)' <<<"$config" >/dev/null \
+              || { echo "::error::$ref for $p does not carry KALAHARI_VERSION=$VERSION"; exit 1; }
+          done
+          echo "$ref reports $got"
+
+      # The App's own identity on the version commit, as GitHub shows it. The
+      # bot user's id is public; gh still wants a token, the run's own.
+      - name: Commit as the App
+        id: who
+        if: steps.main.outputs.current == 'true'
+        env:
+          SLUG: ${{ steps.token.outputs.app-slug }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          id=$(gh api "users/${SLUG}[bot]" --jq .id)
+          {
+            echo "name=${SLUG}[bot]"
+            echo "email=${id}+${SLUG}[bot]@users.noreply.github.com"
+          } >> "$GITHUB_OUTPUT"
+      # Last: the notes, the commit, the tag and the GitHub Release, on the
+      # private repository. gh would resolve the repository from the
+      # checkout's origin; GH_REPO says it out loud.
+      - name: Cut the version on the private repository
+        id: flow
+        if: steps.main.outputs.current == 'true'
+        uses: softwarity/release-flow@v1
+        with:
+          bump: ${{ steps.bump.outputs.bump }}
+          token: ${{ steps.token.outputs.token }}
+          # Rust: the version lives in the tags; the image reads it from its
+          # environment.
+          language: tag
+          commit-user-name: ${{ steps.who.outputs.name }}
+          commit-user-email: ${{ steps.who.outputs.email }}
+        env:
+          GH_REPO: softwarity/kalahari
+      - name: The image carries the version that was cut
+        if: steps.main.outputs.current == 'true'
+        env:
+          CUT: ${{ steps.flow.outputs.version }}
+          TAGGED: ${{ steps.next.outputs.version }}
+          URL: ${{ steps.flow.outputs.release-url }}
+        run: |
+          [ "$CUT" = "$TAGGED" ] || { echo "::error::release-flow cut $CUT but the image was tagged $TAGGED - fix the tags on GHCR by hand"; exit 1; }
+          echo "released $CUT: $URL - ghcr.io/softwarity/kalahari:$CUT, :${CUT%.*}, :latest" | tee -a "$GITHUB_STEP_SUMMARY"
