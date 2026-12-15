@@ -38,14 +38,16 @@ name: CI
 #                 from it reads one repository, lives an hour at most, is
 #                 revoked when the job ends, and the checkout does not keep it
 #                 in .git/config for the steps that follow.
-#   the image     ghcr.io/softwarity/kalahari, pushed with this run's own
-#                 GITHUB_TOKEN. The PACKAGE MUST STAY PRIVATE, whatever the
-#                 visibility of the repository that pushes to it. One-time
-#                 manual step, after the first run pushes it: in the
-#                 organisation's packages, open softwarity/kalahari, check that
-#                 it is private, and that kalahari-ce has the Write role under
-#                 "Manage Actions access" (the release job pushes to it too).
-#                 Nothing in this file changes a package's visibility.
+#   the image     ghcr.io/softwarity/kalahari. Pushed only when the
+#                 repository variable PUBLISH_IMAGES is `true`; until then the
+#                 image is built (it must build) but goes nowhere, and there is
+#                 no release gate. Pushed with the organisation's GH_WRITE_PACKAGE
+#                 token, NOT this run's GITHUB_TOKEN: a package GITHUB_TOKEN
+#                 creates belongs to this public repository and is public with
+#                 it. Created by the token and labelled with the private
+#                 repository as its source, the package is private.
+#                 Turn publishing on: gh variable set PUBLISH_IMAGES -R
+#                 softwarity/kalahari-ce --body true
 #
 # WHO CAN START IT. A push to the private main: mirror-ce.yml publishes the
 # workflows, then sends a repository_dispatch here naming the commit - with
@@ -497,9 +499,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     environment: private-sources
-    permissions:
-      contents: read
-      packages: write
     outputs:
       # What was pushed, exactly: the release promotes this and nothing else.
       digest: ${{ steps.build.outputs.digest }}
@@ -520,29 +519,31 @@ jobs:
           persist-credentials: false
       - uses: docker/setup-buildx-action@v4
       - name: Sign in to GHCR
+        if: vars.PUBLISH_IMAGES == 'true'
         uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+          password: ${{ secrets.GH_WRITE_PACKAGE }}
       # Both architectures: the Rust binary is cross-compiled on the runner
       # (Dockerfile), no emulation.
       #
       # Provenance as a private repository gets it by default (mode=min): on a
       # public one the action records the whole build definition (mode=max).
-      - name: Build and push the image
+      - name: Build the image, pushed when publishing is on
         id: build
         uses: docker/build-push-action@v7
         with:
           context: .
           platforms: linux/amd64,linux/arm64
-          push: true
+          push: ${{ vars.PUBLISH_IMAGES == 'true' }}
           provenance: mode=min
           tags: ghcr.io/softwarity/kalahari:sha-${{ needs.source.outputs.sha }}
           labels: |
             org.opencontainers.image.source=https://github.com/softwarity/kalahari
             org.opencontainers.image.revision=${{ needs.source.outputs.sha }}
       - name: What was pushed
+        if: vars.PUBLISH_IMAGES == 'true'
         env:
           SHA: ${{ needs.source.outputs.sha }}
           DIGEST: ${{ steps.build.outputs.digest }}
@@ -581,7 +582,8 @@ jobs:
     needs: [source, rust, nestjs-amqp, paho, mqtt-brokers, autobahn, qpid-protocol, joram, image]
     # Every job above passed (a condition with no status function implies
     # success()), and the commit may be released.
-    if: needs.source.outputs.releasable == 'true'
+    # No gate while publishing is off: there is no image to promote.
+    if: needs.source.outputs.releasable == 'true' && vars.PUBLISH_IMAGES == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: release
@@ -589,8 +591,6 @@ jobs:
       contents: read
       # The approvals of this very run, where the bump is written.
       actions: read
-      # The promoted tags, on the package the image job pushed to.
-      packages: write
     steps:
       - name: Read the approval
         id: bump
@@ -683,7 +683,7 @@ jobs:
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+          password: ${{ secrets.GH_WRITE_PACKAGE }}
       # The stamp: metadata on top of the tested image, nothing executed. The
       # digest names an index, and the stamp is made for each platform in it
       # from that platform's own image.
