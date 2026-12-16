@@ -312,6 +312,43 @@ jobs:
         run: conformance/bridge/run.sh
         working-directory: kalahari
 
+  # Its own job: the scenarios job already takes most of the pipeline's
+  # twenty minutes.
+  rabbitmq:
+    name: RabbitMQ's AMQP 1.0 client (management node, addresses), on Kalahari and RabbitMQ
+    needs: source
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: private-sources
+    steps:
+      - id: token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.CI_APP_ID }}
+          private-key: ${{ secrets.CI_APP_PRIVATE_KEY }}
+          owner: softwarity
+          repositories: kalahari
+          permission-contents: read
+      - uses: actions/checkout@v7
+        with:
+          repository: softwarity/kalahari
+          ref: ${{ needs.source.outputs.sha }}
+          token: ${{ steps.token.outputs.token }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-targets: false
+      # No cache: setup-go keeps Go's build cache with its modules, and the
+      # build cache would hold the compiled suite.
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+          cache: false
+      - run: conformance/rabbitmq/run.sh
+      - name: The same checks on RabbitMQ 4, the oracle
+        run: BROKER=rabbitmq conformance/rabbitmq/run.sh
+
   paho:
     name: Eclipse Paho MQTT interoperability tests
     needs: source
@@ -724,7 +761,7 @@ jobs:
   # main again.
   release:
     name: Release (approve to publish)
-    needs: [source, rust, nestjs-amqp, paho, mqtt-brokers, autobahn, fuzz, qpid-protocol, joram, qpid-interop, image]
+    needs: [source, rust, nestjs-amqp, rabbitmq, paho, mqtt-brokers, autobahn, fuzz, qpid-protocol, joram, qpid-interop, image]
     # Every job above passed (a condition with no status function implies
     # success()), and the commit may be released.
     # No gate while publishing is off: there is no image to promote.
