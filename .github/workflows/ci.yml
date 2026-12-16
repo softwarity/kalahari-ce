@@ -291,6 +291,9 @@ jobs:
       - name: SASL and TLS (TLS inside the connection, CRAM-MD5, DIGEST-MD5)
         run: conformance/sasl-tls/run.sh
         working-directory: kalahari
+      - name: Closing connections whose peer reads nothing or never answers (AMQP, MQTT; TCP, TLS, WebSocket)
+        run: conformance/close/run.sh
+        working-directory: kalahari
       - name: Crash test (kill -9 under a durable producer, nothing accepted is lost)
         run: conformance/crash/run.sh 10
         working-directory: kalahari
@@ -479,7 +482,7 @@ jobs:
           python3 conformance/qpid-protocol/summarize.py conformance/qpid-protocol/target/surefire-reports-kalahari kalahari 10.1.1 | grep -E '^\*\*|FAILED'
           passed=$(python3 conformance/qpid-protocol/summarize.py conformance/qpid-protocol/target/surefire-reports-kalahari kalahari 10.1.1 | grep -o '^\*\*[0-9]*' | tr -d '*')
           echo "passed: $passed"
-          test "$passed" -ge 165
+          test "$passed" -ge 167
 
   joram:
     name: JORAM JMS 1.1 tests and Kerberos (Qpid JMS)
