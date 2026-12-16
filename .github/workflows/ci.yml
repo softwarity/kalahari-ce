@@ -522,7 +522,7 @@ jobs:
           test "$passed" -ge 167
 
   joram:
-    name: JORAM JMS 1.1 tests and Kerberos (Qpid JMS)
+    name: JORAM JMS 1.1 tests, Kerberos and OpenID Connect (Qpid JMS), BLOCK limit
     needs: source
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -551,11 +551,26 @@ jobs:
           distribution: temurin
           java-version: 25
           cache: maven
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: |
+            conformance/oidc/package-lock.json
+            conformance/limits/package-lock.json
       - run: conformance/joram/run.sh kalahari
       - name: Every test passes
         run: grep -q '^\*\*196 passed' conformance/results/joram-kalahari.md
       - name: Kerberos (SASL GSSAPI against a test KDC, Qpid JMS client)
         run: conformance/gssapi/run.sh
+      # The Qpid JMS classpath of the JORAM tests: the AMQP checks sign in
+      # with a token through SASL XOAUTH2.
+      - name: OpenID Connect tokens (MQTT, admin API, AMQP through Qpid JMS)
+        run: |
+          (cd conformance/joram && mvn -q -B dependency:build-classpath -Dmdep.outputFile="$RUNNER_TEMP/qpid-jms.cp")
+          QPID_JMS_CP="$(cat "$RUNNER_TEMP/qpid-jms.cp")" conformance/oidc/run.sh
+      - name: Address full, BLOCK policy (producers wait, nothing refused)
+        run: conformance/limits/run.sh
 
   # qpid-interop-test against Kalahari alone: Artemis's results are recorded
   # (conformance/results/qpid-interop-artemis.md) and are the oracle. The job
