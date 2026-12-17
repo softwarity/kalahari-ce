@@ -288,7 +288,7 @@ jobs:
         working-directory: kalahari
         env:
           NESTJS_AMQP: ${{ github.workspace }}/nestjs/nestjs-amqp
-      - name: SASL and TLS (TLS inside the connection, CRAM-MD5, DIGEST-MD5)
+      - name: SASL and TLS (TLS inside the connection, CRAM-MD5, DIGEST-MD5, SCRAM -PLUS)
         run: conformance/sasl-tls/run.sh
         working-directory: kalahari
       - name: Closing connections whose peer reads nothing or never answers (AMQP, MQTT; TCP, TLS, WebSocket)
