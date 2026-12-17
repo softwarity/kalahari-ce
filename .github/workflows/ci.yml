@@ -315,7 +315,7 @@ jobs:
   # Its own job: the scenarios job already takes most of the pipeline's
   # twenty minutes.
   rabbitmq:
-    name: RabbitMQ's AMQP 1.0 client (management node, addresses), on Kalahari and RabbitMQ
+    name: RabbitMQ's AMQP 1.0 client (management node, addresses), on Kalahari, a cluster and RabbitMQ
     needs: source
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -346,6 +346,8 @@ jobs:
           go-version: stable
           cache: false
       - run: conformance/rabbitmq/run.sh
+      - name: A cluster of three, bindings made through one node, a node killed and back
+        run: MODE=cluster conformance/rabbitmq/run.sh
       - name: The same checks on RabbitMQ 4, the oracle
         run: BROKER=rabbitmq conformance/rabbitmq/run.sh
 
