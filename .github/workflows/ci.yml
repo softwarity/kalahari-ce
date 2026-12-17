@@ -639,11 +639,19 @@ jobs:
         env:
           QIT_IMAGE: kalahari-qpid-interop:0.3.0
           QIT_JOBS: 4
+          # The connections that end with an error, to tell a client that
+          # lost its connection from one the broker closed.
+          KALAHARI_LOG: warn,kalahari::connection=debug
       - name: Every test Artemis passes, Kalahari passes
         run: |
           python3 conformance/qpid-interop/summarize.py --check conformance/work/qpid-interop-kalahari \
             conformance/results/qpid-interop-artemis.md > "$RUNNER_TEMP/check.md" && rc=0 || rc=$?
           { echo "### qpid-interop-test 0.3.0"; cat "$RUNNER_TEMP/check.md"; } | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$rc" != 0 ] || grep -q 'ran once more' "$RUNNER_TEMP/check.md"; then
+            echo "::warning::qpid-interop-test: tests failed or ran again; the broker's connection errors follow"
+            grep -E 'WARN|ERROR|with an error|closing connection|handshake' conformance/work/kalahari-interop.log \
+              | grep -v 'no data_dir\|no \[\[security\]\]' | tail -40 || true
+          fi
           exit $rc
 
   # The image, on every run: ghcr.io/softwarity/kalahari:sha-<commit>, both
