@@ -41,14 +41,18 @@ name: CI
 #                 from it reads one repository, lives an hour at most, is
 #                 revoked when the job ends, and the checkout does not keep it
 #                 in .git/config for the steps that follow.
-#   the image     ghcr.io/softwarity/kalahari. Pushed only when the
-#                 repository variable PUBLISH_IMAGES is `true`; until then the
-#                 image is built (it must build) but goes nowhere, and there is
-#                 no release gate. Pushed with the organisation's GH_WRITE_PACKAGE
-#                 token, NOT this run's GITHUB_TOKEN: a package GITHUB_TOKEN
-#                 creates belongs to this public repository and is public with
-#                 it. Created by the token and labelled with the private
-#                 repository as its source, the package is private.
+#   the image     candidates: ghcr.io/softwarity/kalahari:sha-<commit>, a
+#                 PRIVATE package; releases: docker.io/softwarity/kalahari,
+#                 public, written by the release job alone. Pushed only when
+#                 the repository variable PUBLISH_IMAGES is `true`; until then
+#                 the image is built (it must build) but goes nowhere, and
+#                 there is no release gate. Candidates are pushed with the
+#                 organisation's GH_WRITE_PACKAGE token, NOT this run's
+#                 GITHUB_TOKEN: a package GITHUB_TOKEN creates belongs to this
+#                 public repository and is public with it. Created by the token
+#                 and labelled with the private repository as its source, the
+#                 package is private. Releases go to Docker Hub with the
+#                 organisation's DOCKERHUB_USERNAME / DOCKERHUB_RW.
 #                 Turn publishing on: gh variable set PUBLISH_IMAGES -R
 #                 softwarity/kalahari-ce --body true
 #
@@ -878,13 +882,19 @@ jobs:
 
       - uses: docker/setup-buildx-action@v4
         if: steps.main.outputs.current == 'true'
-      - name: Sign in to GHCR
+      - name: Sign in to GHCR (the tested candidate)
         if: steps.main.outputs.current == 'true'
         uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GH_WRITE_PACKAGE }}
+      - name: Sign in to Docker Hub (the release)
+        if: steps.main.outputs.current == 'true'
+        uses: docker/login-action@v4
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_RW }}
       # The stamp: metadata on top of the tested image, nothing executed. The
       # digest names an index, and the stamp is made for each platform in it
       # from that platform's own image.
@@ -911,9 +921,9 @@ jobs:
             BASE=ghcr.io/softwarity/kalahari@${{ needs.image.outputs.digest }}
             VERSION=${{ steps.next.outputs.version }}
           tags: |
-            ghcr.io/softwarity/kalahari:${{ steps.next.outputs.version }}
-            ghcr.io/softwarity/kalahari:${{ steps.next.outputs.minor }}
-            ghcr.io/softwarity/kalahari:latest
+            docker.io/softwarity/kalahari:${{ steps.next.outputs.version }}
+            docker.io/softwarity/kalahari:${{ steps.next.outputs.minor }}
+            docker.io/softwarity/kalahari:latest
       # Asserted, not assumed: the binary of the promoted image says the
       # version its tag says (amd64, run natively), and both platforms carry
       # the variable. Before release-flow, so that a wrong stamp cuts nothing.
@@ -923,7 +933,7 @@ jobs:
           VERSION: ${{ steps.next.outputs.version }}
         run: |
           set -e
-          ref="ghcr.io/softwarity/kalahari:$VERSION"
+          ref="docker.io/softwarity/kalahari:$VERSION"
           got=$(docker run --rm --platform linux/amd64 "$ref" --version)
           [ "$got" = "kalahari $VERSION" ] || { echo "::error::$ref reports '$got'"; exit 1; }
           config=$(docker buildx imagetools inspect "$ref" --format '{{json .Image}}')
@@ -971,5 +981,5 @@ jobs:
           TAGGED: ${{ steps.next.outputs.version }}
           URL: ${{ steps.flow.outputs.release-url }}
         run: |
-          [ "$CUT" = "$TAGGED" ] || { echo "::error::release-flow cut $CUT but the image was tagged $TAGGED - fix the tags on GHCR by hand"; exit 1; }
-          echo "released $CUT: $URL - ghcr.io/softwarity/kalahari:$CUT, :${CUT%.*}, :latest" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$CUT" = "$TAGGED" ] || { echo "::error::release-flow cut $CUT but the image was tagged $TAGGED - fix the tags on Docker Hub by hand"; exit 1; }
+          echo "released $CUT: $URL - docker.io/softwarity/kalahari:$CUT, :${CUT%.*}, :latest" | tee -a "$GITHUB_STEP_SUMMARY"
