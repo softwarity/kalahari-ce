@@ -97,12 +97,15 @@ jobs:
           if [[ ! "$ROUNDS" =~ ^[1-9][0-9]?$ ]]; then echo "::error::rounds: 1 to 99"; exit 1; fi
           if [[ ! "$LIMITS" =~ ^[0-9.]+\ [0-9]+[kmg]?\ [0-9.]+\ ?[0-9]*[kmg]?$ ]]; then echo "::error::limits: CPUs as 2 or 1.5, memory as 3g"; exit 1; fi
           sha=$(gh api "repos/softwarity/kalahari/commits/${REF:-main}" --jq .sha)
-          # Minutes each group may take, for 3 rounds; scaled to the rounds asked.
+          # Minutes each group may take: the image builds (footprint also
+          # cross-compiles arm64), then a budget for 3 rounds, scaled to the
+          # rounds asked.
+          declare -A fixed=([amqp]=30 [mqtt]=30 [selectors]=30 [footprint]=75)
           declare -A budget=([amqp]=150 [mqtt]=45 [selectors]=40 [footprint]=60)
           include=()
           for g in $BENCH_GROUPS; do
             [ -n "${budget[$g]:-}" ] || { echo "::error::unknown group $g (amqp mqtt selectors footprint)"; exit 1; }
-            include+=("{\"group\":\"$g\",\"timeout\":$(( 30 + budget[$g] * ROUNDS / 3 ))}")
+            include+=("{\"group\":\"$g\",\"timeout\":$(( fixed[$g] + budget[$g] * ROUNDS / 3 ))}")
           done
           [ "${#include[@]}" -gt 0 ] || { echo "::error::no group"; exit 1; }
           {
