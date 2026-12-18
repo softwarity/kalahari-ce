@@ -252,6 +252,7 @@ jobs:
         working-directory: nestjs/nestjs-amqp
       - run: conformance/nestjs-amqp/run.sh
         working-directory: kalahari
+        timeout-minutes: 10
         env:
           NESTJS_AMQP: ${{ github.workspace }}/nestjs/nestjs-amqp
       - name: Partner isolation scenario
