@@ -2,7 +2,11 @@ name: Benchmarks
 
 # The comparative benchmarks of bench/ (bench/README.md, "Running in CI"),
 # on a GitHub-hosted runner: the same machine type for every run, where a
-# laptop shares its CPUs with whatever else it does. Started by hand only.
+# laptop shares its CPUs with whatever else it does. Started by hand only,
+# with no input: a run is always the same reference, main, every group, 5
+# rounds, the broker and the load generator pinned to one physical core each
+# (bench/ci/run-group.sh). Comparisons of other refs or settings are run
+# locally.
 #
 # Like ci.yml, it runs on the PUBLIC repository softwarity/kalahari-ce and
 # clones the PRIVATE sources with a read-only token (environment
@@ -17,40 +21,12 @@ name: Benchmarks
 #   the caches     none: the images are built with no layer cache, since the
 #                  build stages COPY the sources (as ci.yml's image job).
 #
-# Each group is one job, self-contained: every broker it compares runs on the
-# same virtual machine, one after the other, never two at once. The groups
-# run in parallel, on different machines; a table never mixes two machines.
+# Each group is one job, self-contained: every broker of a table runs on the
+# same virtual machine, one after the other, never two at once, the broker
+# and the load generator on separate physical cores. The groups run in
+# parallel, on different machines; a table never mixes two machines.
 on:
   workflow_dispatch:
-    inputs:
-      groups:
-        description: "Groups to run, separated by spaces: amqp mqtt selectors footprint"
-        required: false
-        default: "amqp mqtt selectors footprint"
-      rounds:
-        description: Rounds (every broker once a round, in a rotated order; median and spread over the rounds)
-        required: false
-        default: "3"
-      ref:
-        description: Kalahari ref to measure (branch, tag or commit of softwarity/kalahari)
-        required: false
-        default: main
-      broker_cpus:
-        description: CPUs of each broker container (--cpus)
-        required: false
-        default: "2"
-      broker_memory:
-        description: Memory of each broker container (--memory; S9, S10 and paging memory take 6g)
-        required: false
-        default: 3g
-      client_cpus:
-        description: CPUs of the load generator's container
-        required: false
-        default: "2"
-      client_memory:
-        description: Memory of the load generator's container (empty for no limit)
-        required: false
-        default: 4g
 
 permissions:
   contents: read
@@ -74,7 +50,6 @@ jobs:
     environment: private-sources
     outputs:
       sha: ${{ steps.resolve.outputs.sha }}
-      matrix: ${{ steps.resolve.outputs.matrix }}
     steps:
       - id: token
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
@@ -84,35 +59,15 @@ jobs:
           owner: softwarity
           repositories: kalahari
           permission-contents: read
+      # Every group measures the same commit of main, even if main moves.
       - id: resolve
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
-          REF: ${{ inputs.ref }}
-          BENCH_GROUPS: ${{ inputs.groups }}
-          ROUNDS: ${{ inputs.rounds }}
-          LIMITS: ${{ inputs.broker_cpus }} ${{ inputs.broker_memory }} ${{ inputs.client_cpus }} ${{ inputs.client_memory }}
         run: |
           set -euo pipefail
-          if [[ ! "${REF:-main}" =~ ^[A-Za-z0-9._/-]+$ ]]; then echo "::error::not a ref: $REF"; exit 1; fi
-          if [[ ! "$ROUNDS" =~ ^[1-9][0-9]?$ ]]; then echo "::error::rounds: 1 to 99"; exit 1; fi
-          if [[ ! "$LIMITS" =~ ^[0-9.]+\ [0-9]+[kmg]?\ [0-9.]+\ ?[0-9]*[kmg]?$ ]]; then echo "::error::limits: CPUs as 2 or 1.5, memory as 3g"; exit 1; fi
-          sha=$(gh api "repos/softwarity/kalahari/commits/${REF:-main}" --jq .sha)
-          # Minutes each group may take: the image builds (footprint also
-          # cross-compiles arm64), then a budget for 3 rounds, scaled to the
-          # rounds asked.
-          declare -A fixed=([amqp]=30 [mqtt]=30 [selectors]=30 [footprint]=75)
-          declare -A budget=([amqp]=150 [mqtt]=45 [selectors]=40 [footprint]=60)
-          include=()
-          for g in $BENCH_GROUPS; do
-            [ -n "${budget[$g]:-}" ] || { echo "::error::unknown group $g (amqp mqtt selectors footprint)"; exit 1; }
-            include+=("{\"group\":\"$g\",\"timeout\":$(( fixed[$g] + budget[$g] * ROUNDS / 3 ))}")
-          done
-          [ "${#include[@]}" -gt 0 ] || { echo "::error::no group"; exit 1; }
-          {
-            echo "sha=$sha"
-            echo "matrix={\"include\":[$(IFS=,; echo "${include[*]}")]}"
-          } >> "$GITHUB_OUTPUT"
-          echo "Benchmarks of softwarity/kalahari@${sha::7} (${REF:-main}): $BENCH_GROUPS; $ROUNDS rounds" | tee -a "$GITHUB_STEP_SUMMARY"
+          sha=$(gh api repos/softwarity/kalahari/commits/main --jq .sha)
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "Benchmarks of softwarity/kalahari@${sha::7} (main)" | tee -a "$GITHUB_STEP_SUMMARY"
 
   bench:
     name: ${{ matrix.group }}
@@ -122,7 +77,21 @@ jobs:
     environment: private-sources
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(needs.source.outputs.matrix) }}
+      # One group a site table (bench/ci/run-group.sh), all in parallel.
+      # Minutes each may take: about twice its duration at 5 rounds, the
+      # image builds (some 13 minutes) and footprint's arm64
+      # cross-compilation included. The images are built in every job: a
+      # job that built them once for all would not shorten the run, since
+      # the longest group (deep) would wait for it all the same.
+      matrix:
+        include:
+          - { group: amqp, timeout: 60 }
+          - { group: connections, timeout: 70 }
+          - { group: deep, timeout: 130 }
+          - { group: mqtt, timeout: 60 }
+          - { group: selectors, timeout: 60 }
+          - { group: paging-memory, timeout: 80 }
+          - { group: footprint, timeout: 100 }
     steps:
       - id: token
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
@@ -152,13 +121,7 @@ jobs:
       - name: Run ${{ matrix.group }}
         env:
           GROUP: ${{ matrix.group }}
-          ROUNDS: ${{ inputs.rounds }}
-          CPUS: ${{ inputs.broker_cpus }}
-          MEM: ${{ inputs.broker_memory }}
-          LOAD_CPUS: ${{ inputs.client_cpus }}
-          LOAD_MEM: ${{ inputs.client_memory }}
           KALAHARI_SHA: ${{ needs.source.outputs.sha }}
-          KALAHARI_REF: ${{ inputs.ref }}
         run: bench/ci/run-group.sh "$GROUP" "$RUNNER_TEMP/bench-$GROUP"
       - name: Summary
         if: always()
@@ -218,8 +181,7 @@ jobs:
           name: bench-json
           path: ${{ runner.temp }}/json/bench.json
           retention-days: 90
-      # The site reads the latest complete run (every group, 3 rounds or
-      # more) when it builds: a run that ends well redeploys it. Starting a
+      # The site reads the latest complete run (every group) when it builds: a run that ends well redeploys it. Starting a
       # workflow of the private repository needs the App's Actions
       # permission (read and write) there; without it, a notice and the
       # nightly deployment.
