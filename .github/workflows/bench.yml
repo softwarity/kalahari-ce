@@ -82,12 +82,13 @@ jobs:
       # image builds (some 13 minutes) and footprint's arm64
       # cross-compilation included. The images are built in every job: a
       # job that built them once for all would not shorten the run, since
-      # the longest group (deep) would wait for it all the same.
+      # the longest group would wait for it all the same.
       matrix:
         include:
           - { group: amqp, timeout: 60 }
           - { group: connections, timeout: 70 }
-          - { group: deep, timeout: 130 }
+          - { group: deep-off, timeout: 70 }
+          - { group: deep-on, timeout: 90 }
           - { group: mqtt, timeout: 60 }
           - { group: selectors, timeout: 60 }
           - { group: paging-memory, timeout: 80 }
