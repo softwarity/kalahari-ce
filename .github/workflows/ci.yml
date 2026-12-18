@@ -250,6 +250,10 @@ jobs:
           cache-dependency-path: nestjs/nestjs-amqp/package-lock.json
       - run: npm ci
         working-directory: nestjs/nestjs-amqp
+      # The broker built first: the suite's time-out bounds the suite, not
+      # a cold release build (its targets are not cached).
+      - run: cargo build --release -p kalahari-server
+        working-directory: kalahari
       - run: conformance/nestjs-amqp/run.sh
         working-directory: kalahari
         timeout-minutes: 10
