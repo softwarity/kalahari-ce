@@ -204,6 +204,8 @@ jobs:
       # what the sources and the interface make today.
       - name: Example interceptors (WebAssembly components)
         run: examples/interceptors/build.sh
+      - name: Unit tests of the example interceptor gts-header
+        run: cargo test --quiet --manifest-path examples/interceptors/gts-header/Cargo.toml
       # --quiet: a failure is printed in full, a pass is a dot.
       - run: cargo test --all --quiet
 
