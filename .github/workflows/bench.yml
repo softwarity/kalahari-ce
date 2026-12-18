@@ -200,13 +200,54 @@ jobs:
         with:
           pattern: bench-*
           path: ${{ runner.temp }}/artifacts
+      # report.md for people; bench.json, every figure, for the site
+      # (schema: bench/ci-report.py).
       - name: Gather
         run: |
-          mkdir -p "$RUNNER_TEMP/report"
-          python3 bench/ci-report.py "$RUNNER_TEMP/artifacts" > "$RUNNER_TEMP/report/report.md"
+          mkdir -p "$RUNNER_TEMP/report" "$RUNNER_TEMP/json"
+          python3 bench/ci-report.py "$RUNNER_TEMP/artifacts" --json "$RUNNER_TEMP/json/bench.json" \
+            > "$RUNNER_TEMP/report/report.md"
           cat "$RUNNER_TEMP/report/report.md" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: bench-report
           path: ${{ runner.temp }}/report/report.md
           retention-days: 90
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bench-json
+          path: ${{ runner.temp }}/json/bench.json
+          retention-days: 90
+      # The site reads the latest complete run (every group, 3 rounds or
+      # more) when it builds: a run that ends well redeploys it. Starting a
+      # workflow of the private repository needs the App's Actions
+      # permission (read and write) there; without it, a notice and the
+      # nightly deployment.
+      - id: deploy-token
+        if: needs.bench.result == 'success'
+        continue-on-error: true
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.CI_APP_ID }}
+          private-key: ${{ secrets.CI_APP_PRIVATE_KEY }}
+          owner: softwarity
+          repositories: kalahari
+          permission-actions: write
+      - name: Redeploy the site
+        if: needs.bench.result == 'success'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ steps.deploy-token.outputs.token }}
+        run: |
+          if [ -n "$GH_TOKEN" ] && gh workflow run deploy-site.yml --ref main -R softwarity/kalahari 2> "$RUNNER_TEMP/dispatch.err"; then
+            echo "Site redeployment started (deploy-site.yml on softwarity/kalahari): it reads the latest complete run." | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            why=$([ -n "$GH_TOKEN" ] && tr '\n' ' ' < "$RUNNER_TEMP/dispatch.err" || echo "no token with permission-actions: write")
+            echo "::warning::site not redeployed: $why"
+            {
+              echo "**The site was not redeployed.** The GitHub App kalahari-ci needs the permission"
+              echo "*Actions: Read and write* on softwarity/kalahari to start deploy-site.yml ($why)."
+              echo "The nightly deployment will pick these figures up."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
