@@ -206,6 +206,12 @@ jobs:
         run: examples/interceptors/build.sh
       - name: Unit tests of the example interceptor gts-header
         run: cargo test --quiet --manifest-path examples/interceptors/gts-header/Cargo.toml
+      # The Rust client samples of the docs (examples/*/run.sh runs them
+      # against a broker): they build, and clippy has nothing to say.
+      - name: Rust client samples of the docs
+        run: |
+          cargo clippy --manifest-path examples/concepts/rust/Cargo.toml --all-targets -- -D warnings
+          cargo clippy --manifest-path examples/selecting-messages/rust/Cargo.toml --all-targets -- -D warnings
       # --quiet: a failure is printed in full, a pass is a dot.
       - run: cargo test --all --quiet
 
