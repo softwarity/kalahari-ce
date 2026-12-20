@@ -631,12 +631,15 @@ jobs:
         with:
           cache-targets: false
       # Maven's cache holds the downloaded public artifacts; the suites run
-      # `mvn test` and install nothing into it.
+      # `mvn test` and install nothing into it. Its key is this suite's own
+      # pom: a pom changed elsewhere does not empty it, and Maven Central,
+      # which answers 429 to runners at times, is asked as little as possible.
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: 25
           cache: maven
+          cache-dependency-path: conformance/qpid-protocol/pom.xml
       - run: conformance/qpid-protocol/run.sh kalahari
       - name: No regression against the recorded results
         run: |
