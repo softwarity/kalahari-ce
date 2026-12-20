@@ -75,9 +75,11 @@ name: CI
 # run pushed is promoted from its digest under its version - nothing is
 # compiled again, what ships is what was tested - then release-flow cuts the
 # version on the private repository (notes, commit, tag vX.Y.Z, GitHub
-# Release). The bump rides in the approval's comment: empty is a patch,
-# `minor` or `major` say so. Not approving costs nothing: the next push
-# cancels the waiting run, so only the latest green build can be released.
+# Release), and kalahari-operator is released under the same version once
+# its end-to-end tests pass against the published image. The bump rides in
+# the approval's comment: empty is a patch, `minor` or `major` say so.
+# Not approving costs nothing: the next push cancels the waiting run, so
+# only the latest green build can be released.
 #
 # Two commits are never offered for release, and their run ends on a SKIPPED
 # gate rather than a waiting one: a commit whose message says
@@ -1105,3 +1107,26 @@ jobs:
         run: |
           [ "$CUT" = "$TAGGED" ] || { echo "::error::release-flow cut $CUT but the image was tagged $TAGGED - fix the tags on Docker Hub by hand"; exit 1; }
           echo "released $CUT: $URL - docker.io/softwarity/kalahari:$CUT, :${CUT%.*}, :latest" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # The operator follows, under the same version: its release workflow
+      # runs its end-to-end tests against the image just published, then
+      # cuts and publishes X.Y.Z there. A repository_dispatch needs nothing
+      # more than the App's contents permission.
+      - id: operator-token
+        if: steps.main.outputs.current == 'true'
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: softwarity
+          repositories: kalahari-operator
+          permission-contents: write
+      - name: Release the operator as ${{ steps.flow.outputs.version }}
+        if: steps.main.outputs.current == 'true'
+        env:
+          GH_TOKEN: ${{ steps.operator-token.outputs.token }}
+          V: ${{ steps.flow.outputs.version }}
+        run: |
+          gh api repos/softwarity/kalahari-operator/dispatches \
+            -f event_type=kalahari-released -f "client_payload[version]=$V"
+          echo "kalahari-operator $V: https://github.com/softwarity/kalahari-operator/actions/workflows/release.yml" | tee -a "$GITHUB_STEP_SUMMARY"
