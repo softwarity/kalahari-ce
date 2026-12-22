@@ -1,0 +1,26 @@
+version: 2
+
+# NOT read here, and the name is why: Dependabot looks for
+# `.github/dependabot.yml` and nothing else. This file is for
+# softwarity/kalahari-ce: mirror-ce.yml renames it into place there, so the
+# public repository runs the updates (its minutes are free) and this private
+# one runs none (a private repository's "Dependabot Updates" jobs are
+# billed, and a setting that stops the pull requests does not stop them).
+#
+# kalahari-ce holds .github/ and nothing else: the workflows are the only
+# manifests Dependabot finds there. Their pull requests are applied here
+# (never merged there: the next mirror erases them) and travel back with the
+# next push. The Rust crates and the npm packages are checked against the
+# advisories on every commit and every week by dependencies.yml, and moved
+# to their latest versions here.
+#
+# Grouped: one weekly pull request for every action, majors included (the
+# workflows follow the latest major of the actions they use).
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]

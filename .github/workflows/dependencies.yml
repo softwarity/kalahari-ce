@@ -1,0 +1,79 @@
+name: Dependencies
+
+# The tree's dependencies against the advisories published about them, run
+# on the PUBLIC repository softwarity/kalahari-ce like the pipeline (ci.yml
+# says why, and what a public run makes public): the Rust crates with
+# cargo deny (advisories, licenses, sources, duplicates; deny.toml), the npm
+# packages of the console and of the site with npm audit.
+#
+# On every commit the pipeline runs on, and every Monday: an advisory
+# published today fails a tree that did not change. Apart from ci.yml (its
+# own concurrency group): a new advisory never cancels a pipeline.
+on:
+  repository_dispatch:
+    types: [kalahari]
+  schedule:
+    - cron: '17 5 * * 1'
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: Commit of softwarity/kalahari to check (its full or short id). Empty takes main.
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dependencies
+  cancel-in-progress: true
+
+jobs:
+  audit:
+    name: Advisories, licenses, sources
+    if: github.repository == 'softwarity/kalahari-ce'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: private-sources
+    steps:
+      - id: token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.CI_APP_ID }}
+          private-key: ${{ secrets.CI_APP_PRIVATE_KEY }}
+          owner: softwarity
+          repositories: kalahari
+          permission-contents: read
+      - id: ref
+        env:
+          ASKED: ${{ github.event.client_payload.sha || inputs.sha }}
+        run: |
+          set -e
+          if [ -n "$ASKED" ] && [[ ! "$ASKED" =~ ^[0-9a-f]{7,40}$ ]]; then
+            echo "::error::the commit asked for is not a commit id"
+            exit 1
+          fi
+          echo "ref=${ASKED:-main}" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: softwarity/kalahari
+          ref: ${{ steps.ref.outputs.ref }}
+          token: ${{ steps.token.outputs.token }}
+          persist-credentials: false
+      - name: Rust crates (cargo deny)
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          command: check advisories licenses bans sources
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      # From the lockfiles: nothing is installed. Every package, the build
+      # tools too (they make what ships), at high severity and above.
+      - name: Console packages (npm audit)
+        if: '!cancelled()'
+        run: npm audit --audit-level=high
+        working-directory: console
+      - name: Site packages (npm audit)
+        if: '!cancelled()'
+        run: npm audit --audit-level=high
+        working-directory: site

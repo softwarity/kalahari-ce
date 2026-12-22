@@ -131,7 +131,7 @@ jobs:
     steps:
       # client-id takes the App's id as well as its client id.
       - id: token
-        uses: actions/create-github-app-token@v3
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.CI_APP_ID }}
           private-key: ${{ secrets.CI_APP_PRIVATE_KEY }}
@@ -180,25 +180,25 @@ jobs:
     environment: private-sources
     steps:
       - id: token
-        uses: actions/create-github-app-token@v3
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.CI_APP_ID }}
           private-key: ${{ secrets.CI_APP_PRIVATE_KEY }}
           owner: softwarity
           repositories: kalahari
           permission-contents: read
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: softwarity/kalahari
           ref: ${{ needs.source.outputs.sha }}
           token: ${{ steps.token.outputs.token }}
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           components: rustfmt, clippy
           targets: wasm32-wasip2
       # The registry only: target/ holds the compiled tree.
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           cache-targets: false
       - run: cargo fmt --all --check
@@ -228,7 +228,7 @@ jobs:
     environment: private-sources
     steps:
       - id: token
-        uses: actions/create-github-app-token@v3
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.CI_APP_ID }}
           private-key: ${{ secrets.CI_APP_PRIVATE_KEY }}
@@ -237,24 +237,24 @@ jobs:
           permission-contents: read
       # Side by side, as the scripts expect them: kalahari/ and
       # nestjs/nestjs-amqp/ (public, read with this run's own token).
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: softwarity/kalahari
           ref: ${{ needs.source.outputs.sha }}
           token: ${{ steps.token.outputs.token }}
           persist-credentials: false
           path: kalahari
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: softwarity/nestjs-amqp
           path: nestjs/nestjs-amqp
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: kalahari
           cache-targets: false
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
           cache: npm
@@ -356,23 +356,23 @@ jobs:
     environment: private-sources
     steps:
       - id: token
-        uses: actions/create-github-app-token@v3
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.CI_APP_ID }}
           private-key: ${{ secrets.CI_APP_PRIVATE_KEY }}
           owner: softwarity
           repositories: kalahari
           permission-contents: read
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: softwarity/kalahari
           ref: ${{ needs.source.outputs.sha }}
           token: ${{ steps.token.outputs.token }}
           persist-credentials: false
       - id: rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       # The registry, for the broker and the samples alike.
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: |
             .
@@ -380,7 +380,7 @@ jobs:
             examples/selecting-messages/rust
           cache-targets: false
       # The samples' compiled dependencies: public crates, and the samples.
-      - uses: actions/cache@v6
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             examples/concepts/rust/target
@@ -392,17 +392,17 @@ jobs:
         run: |
           ( cargo build --release -p kalahari-server > "$RUNNER_TEMP/cargo.log" 2>&1
             echo $? > "$RUNNER_TEMP/cargo.rc" ) &
-      - uses: actions/setup-java@v6
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: 25
           cache: maven
           cache-dependency-path: examples/*/java/pom.xml
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: examples/concepts/go/go.mod
           cache-dependency-path: examples/*/go/go.sum
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
           cache: npm
@@ -434,6 +434,60 @@ jobs:
           LANGS: java go rust nestjs
           KALAHARI_BIN: ${{ github.workspace }}/target/release/kalahari
 
+  # The web console's build and unit tests (Vitest, ng test), then the
+  # site's: its French translations in step with its sources (extracted
+  # again, merged again, nothing may change), the English texts of its
+  # exported figures the same as its own, and no page of it scrolling
+  # sideways in either language.
+  frontends:
+    name: Console (build, unit tests) and site (translations, layout)
+    needs: source
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: private-sources
+    steps:
+      - id: token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.CI_APP_ID }}
+          private-key: ${{ secrets.CI_APP_PRIVATE_KEY }}
+          owner: softwarity
+          repositories: kalahari
+          permission-contents: read
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: softwarity/kalahari
+          ref: ${{ needs.source.outputs.sha }}
+          token: ${{ steps.token.outputs.token }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: |
+            console/package-lock.json
+            site/package-lock.json
+      - name: Console
+        working-directory: console
+        run: |
+          npm ci --no-audit --no-fund
+          npx ng build
+          npx ng test
+      - name: Site's translations in step with its sources
+        working-directory: site
+        run: |
+          npm ci --no-audit --no-fund
+          npm run i18n:extract
+          python3 src/locales/make_fr.py
+          git diff --exit-code -- src/locales
+          npm run check:figures
+      - name: Site's pages, none scrolling sideways
+        working-directory: site
+        run: |
+          npm run build
+          npx playwright install --with-deps chromium
+          npm run check:overflow
+
   # Its own job: the scenarios job already takes most of the pipeline's
   # twenty minutes.
   rabbitmq:
@@ -444,26 +498,26 @@ jobs:
     environment: private-sources
     steps:
       - id: token
-        uses: actions/create-github-app-token@v3
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.CI_APP_ID }}
           private-key: ${{ secrets.CI_APP_PRIVATE_KEY }}
           owner: softwarity
           repositories: kalahari
           permission-contents: read
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: softwarity/kalahari
           ref: ${{ needs.source.outputs.sha }}
           token: ${{ steps.token.outputs.token }}
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           cache-targets: false
       # No cache: setup-go keeps Go's build cache with its modules, and the
       # build cache would hold the compiled suite.
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: stable
           cache: false
@@ -481,21 +535,21 @@ jobs:
     environment: private-sources
     steps:
       - id: token
-        uses: actions/create-github-app-token@v3
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.CI_APP_ID }}
           private-key: ${{ secrets.CI_APP_PRIVATE_KEY }}
           owner: softwarity
           repositories: kalahari
           permission-contents: read
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: softwarity/kalahari
           ref: ${{ needs.source.outputs.sha }}
           token: ${{ steps.token.outputs.token }}
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           cache-targets: false
       - run: BROKERS=kalahari conformance/paho/run.sh
@@ -511,24 +565,24 @@ jobs:
     environment: private-sources
     steps:
       - id: token
-        uses: actions/create-github-app-token@v3
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.CI_APP_ID }}
           private-key: ${{ secrets.CI_APP_PRIVATE_KEY }}
           owner: softwarity
           repositories: kalahari
           permission-contents: read
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: softwarity/kalahari
           ref: ${{ needs.source.outputs.sha }}
           token: ${{ steps.token.outputs.token }}
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           cache-targets: false
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
           cache: npm
@@ -547,21 +601,21 @@ jobs:
     environment: private-sources
     steps:
       - id: token
-        uses: actions/create-github-app-token@v3
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.CI_APP_ID }}
           private-key: ${{ secrets.CI_APP_PRIVATE_KEY }}
           owner: softwarity
           repositories: kalahari
           permission-contents: read
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: softwarity/kalahari
           ref: ${{ needs.source.outputs.sha }}
           token: ${{ steps.token.outputs.token }}
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           cache-targets: false
       - run: conformance/autobahn/run.sh
@@ -583,22 +637,22 @@ jobs:
     environment: private-sources
     steps:
       - id: token
-        uses: actions/create-github-app-token@v3
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.CI_APP_ID }}
           private-key: ${{ secrets.CI_APP_PRIVATE_KEY }}
           owner: softwarity
           repositories: kalahari
           permission-contents: read
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: softwarity/kalahari
           ref: ${{ needs.source.outputs.sha }}
           token: ${{ steps.token.outputs.token }}
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@nightly
+      - uses: dtolnay/rust-toolchain@433b34784f5b975f1a98afdfcd8723899f9db394 # nightly
       # The registry and cargo-fuzz: fuzz/target holds the compiled tree.
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: fuzz
           cache-targets: false
@@ -613,28 +667,28 @@ jobs:
     environment: private-sources
     steps:
       - id: token
-        uses: actions/create-github-app-token@v3
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.CI_APP_ID }}
           private-key: ${{ secrets.CI_APP_PRIVATE_KEY }}
           owner: softwarity
           repositories: kalahari
           permission-contents: read
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: softwarity/kalahari
           ref: ${{ needs.source.outputs.sha }}
           token: ${{ steps.token.outputs.token }}
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           cache-targets: false
       # Maven's cache holds the downloaded public artifacts; the suites run
       # `mvn test` and install nothing into it. Its key is this suite's own
       # pom: a pom changed elsewhere does not empty it, and Maven Central,
       # which answers 429 to runners at times, is asked as little as possible.
-      - uses: actions/setup-java@v6
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: 25
@@ -656,29 +710,29 @@ jobs:
     environment: private-sources
     steps:
       - id: token
-        uses: actions/create-github-app-token@v3
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.CI_APP_ID }}
           private-key: ${{ secrets.CI_APP_PRIVATE_KEY }}
           owner: softwarity
           repositories: kalahari
           permission-contents: read
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: softwarity/kalahari
           ref: ${{ needs.source.outputs.sha }}
           token: ${{ steps.token.outputs.token }}
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           cache-targets: false
-      - uses: actions/setup-java@v6
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: 25
           cache: maven
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
           cache: npm
@@ -717,21 +771,21 @@ jobs:
     environment: private-sources
     steps:
       - id: token
-        uses: actions/create-github-app-token@v3
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.CI_APP_ID }}
           private-key: ${{ secrets.CI_APP_PRIVATE_KEY }}
           owner: softwarity
           repositories: kalahari
           permission-contents: read
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: softwarity/kalahari
           ref: ${{ needs.source.outputs.sha }}
           token: ${{ steps.token.outputs.token }}
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           cache-targets: false
       # In the background: the steps below wait for it.
@@ -739,9 +793,9 @@ jobs:
         run: |
           ( cargo build --release -p kalahari-server > "$RUNNER_TEMP/cargo.log" 2>&1
             echo $? > "$RUNNER_TEMP/cargo.rc" ) &
-      - uses: docker/setup-buildx-action@v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: The clients' image
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: conformance/qpid-interop
           load: true
@@ -798,23 +852,23 @@ jobs:
       digest: ${{ steps.build.outputs.digest }}
     steps:
       - id: token
-        uses: actions/create-github-app-token@v3
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.CI_APP_ID }}
           private-key: ${{ secrets.CI_APP_PRIVATE_KEY }}
           owner: softwarity
           repositories: kalahari
           permission-contents: read
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: softwarity/kalahari
           ref: ${{ needs.source.outputs.sha }}
           token: ${{ steps.token.outputs.token }}
           persist-credentials: false
-      - uses: docker/setup-buildx-action@v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Sign in to GHCR
         if: vars.PUBLISH_IMAGES == 'true'
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -826,7 +880,7 @@ jobs:
       # public one the action records the whole build definition (mode=max).
       - name: Build the image, pushed when publishing is on
         id: build
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           platforms: linux/amd64,linux/arm64
@@ -911,7 +965,7 @@ jobs:
   # main again.
   release:
     name: Release (approve to publish)
-    needs: [source, rust, nestjs-amqp, docs-samples, rabbitmq, paho, mqtt-brokers, autobahn, fuzz, qpid-protocol, joram, qpid-interop, image]
+    needs: [source, rust, nestjs-amqp, docs-samples, frontends, rabbitmq, paho, mqtt-brokers, autobahn, fuzz, qpid-protocol, joram, qpid-interop, image]
     # Every job above passed (a condition with no status function implies
     # success()), and the commit may be released.
     # No gate while publishing is off: there is no image to promote.
@@ -952,7 +1006,7 @@ jobs:
       # The App that WRITES the private repository (app-release-4-github),
       # narrowed to it and to its contents. client-id takes the App's id too.
       - id: token
-        uses: actions/create-github-app-token@v3
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.RELEASE_APP_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
@@ -961,7 +1015,7 @@ jobs:
           permission-contents: write
       # main, with its tags, and WITH the credential kept: release-flow
       # commits, tags and pushes through this checkout's origin.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: softwarity/kalahari
           ref: main
@@ -1007,18 +1061,18 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "$last -> $maj.$min.$pat ($BUMP)"
 
-      - uses: docker/setup-buildx-action@v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         if: steps.main.outputs.current == 'true'
       - name: Sign in to GHCR (the tested candidate)
         if: steps.main.outputs.current == 'true'
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GH_WRITE_PACKAGE }}
       - name: Sign in to Docker Hub (the release)
         if: steps.main.outputs.current == 'true'
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_RW }}
@@ -1038,7 +1092,7 @@ jobs:
           EOF
       - name: Promote the tested image as ${{ steps.next.outputs.version }}
         if: steps.main.outputs.current == 'true'
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ${{ runner.temp }}/promote
           platforms: linux/amd64,linux/arm64
@@ -1090,7 +1144,7 @@ jobs:
       - name: Cut the version on the private repository
         id: flow
         if: steps.main.outputs.current == 'true'
-        uses: softwarity/release-flow@v1
+        uses: softwarity/release-flow@f0b0b4897a59e72e4580b6d3962f9daf919c38af # v1.5.1
         with:
           bump: ${{ steps.bump.outputs.bump }}
           token: ${{ steps.token.outputs.token }}
@@ -1117,7 +1171,7 @@ jobs:
       # more than the App's contents permission.
       - id: operator-token
         if: steps.main.outputs.current == 'true'
-        uses: actions/create-github-app-token@v3
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.RELEASE_APP_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
