@@ -650,7 +650,7 @@ jobs:
           ref: ${{ needs.source.outputs.sha }}
           token: ${{ steps.token.outputs.token }}
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@433b34784f5b975f1a98afdfcd8723899f9db394 # nightly
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # nightly
       # The registry and cargo-fuzz: fuzz/target holds the compiled tree.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
